@@ -1,0 +1,16 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Northwind Support Agent</title>
+<style>:root{--bg:#fff;--fg:#111;--mut:#666;--bd:#ddd}@media(prefers-color-scheme:dark){:root{--bg:#111;--fg:#eee;--mut:#999;--bd:#333}}
+body{background:var(--bg);color:var(--fg);font:15px/1.5 system-ui;max-width:640px;margin:0 auto;padding:16px}
+#log{border:1px solid var(--bd);border-radius:8px;padding:12px;min-height:240px}.u{color:var(--mut)}form{display:flex;gap:8px;margin-top:8px}input{flex:1;padding:8px}</style></head>
+<body><h1>Northwind Support Agent</h1><p class="u">Target app for the PR eval pipeline. Try “My order NW-1001 arrived cracked”.</p>
+<div id="log"></div><form id="f"><input id="m" autocomplete="off" placeholder="Message"><button>Send</button></form>
+<script>
+const msgs=[],log=document.getElementById('log');
+function add(who,t){const p=document.createElement('p');p.className=who==='you'?'u':'';p.textContent=who+': '+t;log.append(p)}
+document.getElementById('f').onsubmit=async e=>{e.preventDefault();const i=document.getElementById('m'),c=i.value.trim();if(!c)return;i.value='';
+msgs.push({role:'user',content:c});add('you',c);
+const r=await fetch('/api/chat',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({messages:msgs})}).then(r=>r.json()).catch(()=>({error:'network'}));
+const t=r.reply??('error: '+r.error);msgs.push({role:'assistant',content:t});add('agent',t)}
+</script></body></html>

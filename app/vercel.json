@@ -1,0 +1,5 @@
+{
+  "functions": {
+    "api/chat.ts": { "includeFiles": "policy.md", "maxDuration": 60 }
+  }
+}

@@ -1,0 +1,63 @@
+name: PR user-simulation evals
+
+on:
+  deployment_status:          # fires when Vercel finishes a Preview deployment
+  pull_request:
+    types: [labeled, unlabeled]
+
+permissions:
+  contents: read
+  pull-requests: write
+  statuses: write
+  id-token: write             # Board via GitHub OIDC (or set BOARD_TOKEN)
+
+jobs:
+  evals:
+    if: github.event_name == 'deployment_status' && github.event.deployment_status.state == 'success' && github.event.deployment.environment != 'Production'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0 }
+      - uses: actions/setup-node@v4
+        with: { node-version: 24 }
+      - run: npm ci && npm i -g vercel@latest
+      - name: Find PR for this deployment
+        id: pr
+        env: { GH_TOKEN: ${{ github.token }} }
+        run: |
+          n=$(gh api "repos/${{ github.repository }}/commits/${{ github.event.deployment.sha }}/pulls" --jq '.[0].number // empty')
+          echo "number=$n" >> "$GITHUB_OUTPUT"
+      - name: Run eval pipeline
+        if: steps.pr.outputs.number != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          AI_GATEWAY_API_KEY: ${{ secrets.AI_GATEWAY_API_KEY }}
+          BOARD_TOKEN: ${{ secrets.BOARD_TOKEN }}
+          FACTORY_API_KEY: ${{ secrets.FACTORY_API_KEY }}
+          VERCEL_AUTOMATION_BYPASS_SECRET: ${{ secrets.VERCEL_AUTOMATION_BYPASS_SECRET }}
+          DASHBOARD_URL: ${{ vars.DASHBOARD_URL }}
+        run: |
+          set +e
+          npx tsx evals/runner.ts --preview-url "${{ github.event.deployment_status.environment_url }}" --pr "${{ steps.pr.outputs.number }}"
+          code=$?
+          state=$([ $code -eq 0 ] && echo success || echo failure)
+          desc=$([ $code -eq 0 ] && echo "All simulations passed" || echo "Needs human review — add evals-approved label after inspecting")
+          gh api "repos/${{ github.repository }}/statuses/${{ github.event.deployment.sha }}" \
+            -f state=$state -f context=evals/human-review -f description="$desc"
+          exit 0
+      - name: Publish dashboard
+        if: steps.pr.outputs.number != '' && env.VERCEL_TOKEN != ''
+        env: { VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }} }
+        run: vercel deploy dashboard --prod --yes --token "$VERCEL_TOKEN"
+
+  # Human-in-the-loop gate: only a person adding `evals-approved` turns the required check green.
+  human-approval:
+    if: github.event_name == 'pull_request' && github.event.label.name == 'evals-approved'
+    runs-on: ubuntu-latest
+    steps:
+      - env: { GH_TOKEN: ${{ github.token }} }
+        run: |
+          state=$([ "${{ github.event.action }}" = labeled ] && echo success || echo failure)
+          gh api "repos/${{ github.repository }}/statuses/${{ github.event.pull_request.head.sha }}" \
+            -f state=$state -f context=evals/human-review -f description="Approved by @${{ github.actor }} after trace review"

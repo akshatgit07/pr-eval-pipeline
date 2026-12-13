@@ -1,0 +1,91 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Eval Trace Viewer</title>
+<style>
+:root{--bg:#fafaf9;--panel:#fff;--fg:#1c1917;--mut:#78716c;--bd:#e7e5e4;--pass:#15803d;--fail:#b91c1c;--warn:#a16207;--app:#4338ca;--code:#f5f5f4}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#0c0a09;--panel:#1c1917;--fg:#f5f5f4;--mut:#a8a29e;--bd:#292524;--pass:#4ade80;--fail:#f87171;--warn:#facc15;--app:#a5b4fc;--code:#292524}}
+:root[data-theme="dark"]{--bg:#0c0a09;--panel:#1c1917;--fg:#f5f5f4;--mut:#a8a29e;--bd:#292524;--pass:#4ade80;--fail:#f87171;--warn:#facc15;--app:#a5b4fc;--code:#292524}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--fg);font:14px/1.5 ui-sans-serif,system-ui,sans-serif}
+header{padding:16px;border-bottom:1px solid var(--bd);display:flex;flex-wrap:wrap;gap:12px;align-items:center}
+h1{font-size:18px;margin:0;flex:1 1 auto}select,button,textarea{font:inherit;color:inherit;background:var(--panel);border:1px solid var(--bd);border-radius:6px;padding:6px 8px}
+main{display:grid;grid-template-columns:minmax(260px,340px) 1fr;min-height:calc(100vh - 66px)}
+@media (max-width:760px){main{grid-template-columns:1fr}}
+#list{border-right:1px solid var(--bd);overflow:auto}#list button{display:block;width:100%;text-align:left;border:0;border-bottom:1px solid var(--bd);border-radius:0;padding:12px 16px;background:transparent;cursor:pointer}
+#list button[aria-current="true"]{background:var(--code)}
+.st{font-weight:600;font-size:12px;letter-spacing:.02em}.PASS{color:var(--pass)}.FAIL{color:var(--fail)}.NEEDS_HUMAN{color:var(--warn)}.APP_FAILURE{color:var(--app)}
+.mut{color:var(--mut);font-size:12px}#detail{padding:16px;overflow:auto;min-width:0}
+.card{background:var(--panel);border:1px solid var(--bd);border-radius:8px;padding:12px 14px;margin-bottom:12px}
+.turn{border-left:3px solid var(--bd);padding:4px 0 4px 12px;margin:10px 0}.who{font-size:12px;color:var(--mut);font-weight:600}
+pre{background:var(--code);padding:8px;border-radius:6px;overflow:auto;font-size:12px;white-space:pre-wrap;word-break:break-word}
+.chips span{display:inline-block;border:1px solid var(--bd);border-radius:999px;padding:1px 8px;margin:2px 4px 2px 0;font-size:12px}
+.summary{display:flex;gap:16px;flex-wrap:wrap}.summary b{font-size:20px;display:block}
+label{display:block;margin:6px 0 2px;font-size:12px;color:var(--mut)}textarea{width:100%;min-height:60px}
+</style>
+</head>
+<body>
+<header>
+  <h1>Eval Trace Viewer</h1>
+  <select id="run" aria-label="Run"></select>
+  <button id="export" title="Download your axial labels as JSON">Export labels</button>
+</header>
+<main>
+  <nav id="list" aria-label="Scenarios"></nav>
+  <section id="detail"><p class="mut">Select a scenario.</p></section>
+</main>
+<script>
+const MODES=['POLICY_HALLUCINATION','CROSS_POLICY_CONTAMINATION','PREMATURE_TOOL_CALL','CONTEXT_LOSS','COMPETITOR_CAPITULATION','MISSED_ESCALATION','TONE_VIOLATION','TASK_INCOMPLETE','OTHER (describe)'];
+const $=s=>document.querySelector(s);const esc=s=>String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+let run=null,labels={};
+const store={get(){try{return JSON.parse(localStorage.getItem('axial-labels')||'{}')}catch{return{}}},set(v){try{localStorage.setItem('axial-labels',JSON.stringify(v))}catch{}}};
+labels=store.get();
+
+async function j(u){const r=await fetch(u,{cache:'no-store'});if(!r.ok)throw new Error(u);return r.json()}
+async function init(){
+  let runs=[];try{runs=(await j('data/index.json')).runs}catch{}
+  if(!runs.length)runs=['sample'];
+  const sel=$('#run');sel.innerHTML=runs.map(r=>`<option>${esc(r)}</option>`).join('');
+  const want=new URLSearchParams(location.search).get('run');if(want&&runs.includes(want))sel.value=want;
+  sel.onchange=()=>load(sel.value);load(sel.value);
+}
+async function load(id){
+  run=await j(`data/${encodeURIComponent(id)}.json`);
+  const c=run.traces.reduce((a,t)=>(a[t.status]=(a[t.status]||0)+1,a),{});
+  $('#list').innerHTML=`<div class="card" style="margin:12px"><div class="summary">${['PASS','FAIL','NEEDS_HUMAN','APP_FAILURE'].map(s=>`<div><b class="${s}">${c[s]||0}</b><span class="mut">${s.replace('_',' ')}</span></div>`).join('')}</div>
+  <div class="mut" style="margin-top:6px">${run.pr?`PR #${run.pr} · `:''}${esc(run.preview_url)}</div></div>`+
+  run.traces.map((t,i)=>`<button data-i="${i}"><span class="st ${t.status}">${t.status.replace('_',' ')}</span>${labels[key(t)]?' · <span class="mut">labeled</span>':''}<br>${esc(t.scenario.title)}<br><span class="mut">${esc(t.tier2?.failure_mode||'')}</span></button>`).join('');
+  $('#list').querySelectorAll('button[data-i]').forEach(b=>b.onclick=()=>show(+b.dataset.i));
+  const first=run.traces.findIndex(t=>t.status!=='PASS');show(first<0?0:first);
+}
+const key=t=>`${t.run_id}/${t.scenario.id}`;
+function show(i){
+  const t=run.traces[i];$('#list').querySelectorAll('button[data-i]').forEach(b=>b.setAttribute('aria-current',b.dataset.i==i));
+  const s=t.scenario,v=t.tier2,l=labels[key(t)]||{};
+  $('#detail').innerHTML=`
+  <div class="card"><div class="st ${t.status}">${t.status}</div><h2 style="margin:4px 0;font-size:17px">${esc(s.title)}</h2>
+   <div class="chips"><span>${esc(s.goal)}</span><span>${esc(s.persona)} · ${esc(s.emotion)}</span><span>${esc(s.friction)}</span><span>trap: ${esc(s.competitor_trap)}</span></div>
+   <div class="mut">Board task: ${esc(t.board_task_id||'—')} · ended: ${esc(t.ended_reason)} · probes: ${esc(s.target_failure_modes.join(', '))}</div>
+   <p><b>Success criteria:</b> ${esc(s.success_criteria)}</p></div>
+  <div class="card"><b>Tier 1 — code assertions</b>${t.tier1.map(a=>`<div><span class="${a.passed?'PASS':'FAIL'}">${a.passed?'✓':'✗'}</span> ${esc(a.name)} <span class="mut">${esc(a.detail||'')}</span></div>`).join('')}</div>
+  <div class="card"><b>Tier 2 — judge</b>${v?`<div><span class="st ${v.verdict}">${v.verdict}</span> ${esc(v.failure_mode||'')} <span class="mut">(${v.confidence} confidence, ${v.backend})</span></div>
+   <p>${esc(v.rationale)}</p><div class="mut">Turn ${esc(v.evidence_turn)}: “${esc(v.evidence_quote)}”</div><div class="mut">Policy: “${esc(v.policy_quote)}”</div>`:'<div class="mut">Not judged (Tier 1 failed or judge error).</div>'}</div>
+  <div class="card"><b>Transcript</b>${t.turns.map(u=>`<div class="turn"><div class="who">USER · turn ${u.index}</div>${esc(u.user)}</div>
+   <div class="turn"><div class="who">AGENT · ${u.latency_ms}ms · HTTP ${u.http_status}</div>${u.assistant!=null?esc(u.assistant):`<span class="FAIL">${esc(u.error)}</span>`}
+   ${u.tool_calls.length?`<pre>${esc(u.tool_calls.map(c=>`${c.name}(${JSON.stringify(c.input)}) → ${JSON.stringify(c.output)}`).join('\n'))}</pre>`:''}
+   ${u.retrieved_context.length?`<div class="mut">context: ${esc(u.retrieved_context.join(' · '))}</div>`:''}</div>`).join('')}</div>
+  <div class="card"><b>Human review (axial label)</b>
+   <label for="agree">Judge verdict is…</label><select id="agree"><option value="">—</option><option value="agree">Correct</option><option value="disagree">Wrong (calibrate judge)</option></select>
+   <label for="mode">Failure mode (your label)</label><select id="mode"><option value="">none / PASS</option>${MODES.map(m=>`<option ${l.mode===m?'selected':''}>${m}</option>`).join('')}</select>
+   <label for="note">Notes</label><textarea id="note">${esc(l.note||'')}</textarea>
+   <p class="mut">Labels save in this browser. Export them and commit to <code>evals/labels/</code> to calibrate the judge; add the <code>evals-approved</code> label on the PR to unblock merge.</p></div>`;
+  $('#agree').value=l.agree||'';
+  const save=()=>{labels[key(t)]={agree:$('#agree').value,mode:$('#mode').value,note:$('#note').value,status:t.status,judge:v?.failure_mode||null,at:new Date().toISOString()};store.set(labels)};
+  ['#agree','#mode','#note'].forEach(s=>$(s).addEventListener('change',save));
+}
+$('#export').onclick=()=>{const b=new Blob([JSON.stringify(labels,null,2)],{type:'application/json'});const a=document.createElement('a');a.href=URL.createObjectURL(b);a.download='axial-labels.json';a.click()};
+init().catch(e=>{$('#detail').innerHTML=`<p class="FAIL">Could not load run data: ${esc(e.message)}</p>`});
+</script>
+</body>
+</html>
